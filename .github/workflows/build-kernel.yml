@@ -1,0 +1,136 @@
+name: Build Kernel (Mystic 4.19.325)
+
+# Manual only. No push / pull_request / schedule triggers.
+on:
+  workflow_dispatch:
+    inputs:
+      device:
+        description: "Device"
+        required: true
+        type: choice
+        default: wayne
+        options:
+          - wayne
+          - whyred
+          - lavender
+      package_anykernel3:
+        description: "Also package a flashable AnyKernel3 zip"
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-kernel-${{ inputs.device }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build (${{ inputs.device }}, Mystic 4.19.325)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      DEVICE: ${{ inputs.device }}
+      ARCH: arm64
+      SUBARCH: arm64
+      CLANG_VERSION: r416183b
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex libssl-dev libelf-dev build-essential \
+            git curl python3 device-tree-compiler lz4 zip unzip cpio kmod \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+
+      - name: Download AOSP Clang ${{ env.CLANG_VERSION }}
+        run: |
+          mkdir -p "$HOME/toolchains/clang-${CLANG_VERSION}"
+          curl -fsSL \
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/master-kernel-build-2021/clang-${CLANG_VERSION}.tar.gz" \
+            | tar -xz -C "$HOME/toolchains/clang-${CLANG_VERSION}"
+          "$HOME/toolchains/clang-${CLANG_VERSION}/bin/clang" --version
+
+      - name: Build kernel
+        run: |
+          export PATH="$HOME/toolchains/clang-${CLANG_VERSION}/bin:$PATH"
+          case "${DEVICE}" in
+            wayne) DEFCONFIG="wayne_defconfig" ;;
+            whyred) DEFCONFIG="mystic-whyred_defconfig" ;;
+            lavender) DEFCONFIG="mystic-lavender_defconfig" ;;
+          esac
+          test -f "arch/arm64/configs/${DEFCONFIG}"
+          echo "Defconfig: ${DEFCONFIG}"
+          make O=out "${DEFCONFIG}"
+          make -j"$(nproc)" O=out \
+            CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm \
+            OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+          test -f out/arch/arm64/boot/Image.gz-dtb
+          ls -lh out/arch/arm64/boot/Image.gz-dtb
+          sha256sum out/arch/arm64/boot/Image.gz-dtb
+
+      - name: Collect artifact
+        run: |
+          mkdir -p artifact
+          cp out/arch/arm64/boot/Image.gz-dtb artifact/
+          cp out/.config "artifact/${DEVICE}.config"
+          (cd artifact && sha256sum Image.gz-dtb > Image.gz-dtb.sha256)
+
+      - name: Package AnyKernel3 zip
+        if: ${{ inputs.package_anykernel3 }}
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git anykernel3
+          cd anykernel3
+          rm -rf .git README.md
+          cp ../out/arch/arm64/boot/Image.gz-dtb .
+          cat > anykernel.sh <<EOF
+          # AnyKernel3 Ramdisk Mod Script
+          # osm0sis @ xda-developers
+
+          ## AnyKernel setup
+          # begin properties
+          properties() { '
+          kernel.string=Mystic sdm660 (${DEVICE}) 4.19.325
+          do.devicecheck=1
+          do.modules=0
+          do.systemless=1
+          do.cleanup=1
+          do.cleanuponabort=0
+          device.name1=${DEVICE}
+          supported.versions=
+          supported.patchlevels=
+          '; } # end properties
+
+          ## AnyKernel install
+          block=boot;
+          is_slot_device=0;
+          ramdisk_compression=auto;
+          patch_vbmeta_flag=auto;
+
+          # import functions/variables and setup patching - see for reference
+          . tools/ak3-core.sh;
+
+          dump_boot;
+          write_boot;
+          ## end install
+          EOF
+          zip -r9 "../artifact/Mystic-${DEVICE}-4.19.325-AnyKernel3.zip" . -x '*.git*'
+          ls -lh "../artifact/Mystic-${DEVICE}-4.19.325-AnyKernel3.zip"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mystic-${{ inputs.device }}-4.19.325-${{ github.run_number }}
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 30
