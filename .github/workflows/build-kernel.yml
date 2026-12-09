@@ -63,8 +63,8 @@ jobs:
           export PATH="$HOME/toolchains/clang-${CLANG_VERSION}/bin:$PATH"
           case "${DEVICE}" in
             wayne) DEFCONFIG="wayne_defconfig" ;;
-            whyred) DEFCONFIG="mystic-whyred_defconfig" ;;
-            lavender) DEFCONFIG="mystic-lavender_defconfig" ;;
+            whyred) DEFCONFIG="vendor/mystic-whyred_defconfig" ;;
+            lavender) DEFCONFIG="vendor/mystic-lavender_defconfig" ;;
           esac
           test -f "arch/arm64/configs/${DEFCONFIG}"
           echo "Defconfig: ${DEFCONFIG}"
