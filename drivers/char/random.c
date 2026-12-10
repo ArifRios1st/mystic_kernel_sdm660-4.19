@@ -874,9 +874,13 @@ void add_hwgenerator_randomness(const void *buf, size_t len, size_t entropy)
 
 	/*
 	 * Throttle writing to once every CRNG_RESEED_INTERVAL, unless
-	 * we're not yet initialized.
+	 * we're not yet initialized. Only kthread callers may be
+	 * throttled: kthread_should_stop() dereferences the kthread
+	 * struct, and CAF's early_random calls this from setup_arch()
+	 * in swapper context, where that struct does not exist.
 	 */
-	if (!kthread_should_stop() && crng_ready())
+	if (crng_ready() && (current->flags & PF_KTHREAD) &&
+	    !kthread_should_stop())
 		schedule_timeout_interruptible(CRNG_RESEED_INTERVAL);
 }
 EXPORT_SYMBOL_GPL(add_hwgenerator_randomness);
