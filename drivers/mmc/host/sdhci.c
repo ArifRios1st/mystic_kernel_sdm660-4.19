@@ -2118,8 +2118,16 @@ void sdhci_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 			mmc_card_sdio(host->mmc->card))
 		sdhci_cfg_irq(host, false, false);
 
-	if (!ios->clock || ios->clock != host->clock ||
-	    ios->timing != host->timing) {
+	/*
+	 * CAF sdhci-msm set_clock(0) writes a vendor register and
+	 * disables controller clocks; it must only run at the end of
+	 * set_ios (below), after enable_controller_clock/power-off
+	 * handling, as in the Mystic tree. Stable's early clock-off
+	 * call combined with the CAF !host->clock early return below
+	 * skipped power-off reset and wrote registers with clocks off.
+	 */
+	if (ios->clock && (ios->clock != host->clock ||
+	    ios->timing != host->timing)) {
 		turning_on_clk = ios->clock && !host->clock;
 		spin_unlock_irqrestore(&host->lock, flags);
 		host->ops->set_clock(host, ios->clock);
