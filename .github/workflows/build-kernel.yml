@@ -112,10 +112,10 @@ jobs:
           '; } # end properties
 
           ## AnyKernel install
-          block=boot;
-          is_slot_device=0;
-          ramdisk_compression=auto;
-          patch_vbmeta_flag=auto;
+          BLOCK=boot;
+          IS_SLOT_DEVICE=0;
+          RAMDISK_COMPRESSION=auto;
+          PATCH_VBMETA_FLAG=auto;
 
           # import functions/variables and setup patching - see for reference
           . tools/ak3-core.sh;
