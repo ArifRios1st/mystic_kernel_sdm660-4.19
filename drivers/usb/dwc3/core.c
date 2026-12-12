@@ -1878,8 +1878,20 @@ static int dwc3_runtime_resume(struct device *dev)
 	int		ret;
 
 	/* Check if platform glue driver handling PM, if not then handle here */
-	if (!dwc3_notify_event(dwc, DWC3_CORE_PM_RESUME_EVENT, 0))
+	if (!dwc3_notify_event(dwc, DWC3_CORE_PM_RESUME_EVENT, 0)) {
+		/*
+		 * Stable gadget IRQ path sets pending_events and takes a
+		 * runtime-PM reference while suspended; clear it here too,
+		 * otherwise the CAF glue early return leaks the reference
+		 * and leaves the gadget IRQ disabled.
+		 */
+		if (dwc->pending_events) {
+			pm_runtime_put(dwc->dev);
+			dwc->pending_events = false;
+			enable_irq(dwc->irq_gadget);
+		}
 		return 0;
+	}
 
 	device_init_wakeup(dev, false);
 
