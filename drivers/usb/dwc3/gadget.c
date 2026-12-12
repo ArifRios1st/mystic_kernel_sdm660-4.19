@@ -4145,6 +4145,11 @@ void dwc3_bh_work(struct work_struct *w)
 	struct dwc3 *dwc = container_of(w, struct dwc3, bh_work);
 
 	pm_runtime_get_sync(dwc->dev);
+	if (dwc->pending_events) {
+		dwc->pending_events = false;
+		enable_irq(dwc->irq_gadget);
+		dwc3_interrupt(dwc->irq, dwc);
+	}
 	dwc3_thread_interrupt(dwc->irq, dwc->ev_buf);
 	pm_runtime_put(dwc->dev);
 }
@@ -4191,6 +4196,21 @@ static irqreturn_t dwc3_check_event_buf(struct dwc3_event_buffer *evt)
 	/* controller reset is still pending */
 	if (dwc->err_evt_seen)
 		return IRQ_HANDLED;
+
+	if (pm_runtime_suspended(dwc->dev)) {
+		dwc->pending_events = true;
+		/*
+		 * Queue bh_work to trigger runtime resume and process the
+		 * pending events. pm_runtime_get() cannot be balanced by
+		 * dwc3_runtime_resume() here: the CAF MSM glue uses
+		 * pm_runtime_no_callbacks(), so that callback never runs.
+		 * dwc3_bh_work() takes and drops the runtime-PM reference
+		 * around event processing instead.
+		 */
+		queue_work(dwc->dwc_wq, &dwc->bh_work);
+		disable_irq_nosync(dwc->irq_gadget);
+		return IRQ_HANDLED;
+	}
 
 	/* Controller is being halted, ignore the interrupts */
 	if (!dwc->pullups_connected) {
