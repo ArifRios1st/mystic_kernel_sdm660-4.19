@@ -1293,7 +1293,6 @@ struct dwc3 {
 	unsigned		has_lpm_erratum:1;
 	unsigned		is_utmi_l1_suspend:1;
 	unsigned		is_fpga:1;
-	unsigned		pending_events:1;
 	unsigned		needs_fifo_resize:1;
 	unsigned		pullups_connected:1;
 	unsigned		setup_packet_pending:1;
@@ -1337,6 +1336,8 @@ struct dwc3 {
 	int			core_id;
 	struct workqueue_struct *dwc_wq;
 	struct work_struct      bh_work;
+	struct work_struct      pending_work;
+	bool			pending_events;
 
 	unsigned long		ep_cmd_timeout_cnt;
 	unsigned long		l1_remote_wakeup_cnt;

@@ -54,6 +54,7 @@ struct dwc3;
 
 irqreturn_t dwc3_interrupt(int irq, void *_dwc);
 void dwc3_bh_work(struct work_struct *w);
+void dwc3_pending_work(struct work_struct *w);
 /**
  * next_request - gets the next request on the given list
  * @list: the request list to operate on

@@ -4149,6 +4149,25 @@ void dwc3_bh_work(struct work_struct *w)
 	pm_runtime_put(dwc->dev);
 }
 
+/*
+ * Resolve gadget IRQs that arrived while runtime-suspended.
+ *
+ * On MSM the dwc3 core uses pm_runtime_no_callbacks() and the CAF glue
+ * handles PM via notify events, so dwc3_runtime_resume() never runs to
+ * re-enable the IRQ the handler disabled.  Do it from process context
+ * instead: resume the device (clocks on), re-enable the IRQ once, and
+ * let the still-asserted interrupt line re-fire the normal handler.
+ */
+void dwc3_pending_work(struct work_struct *w)
+{
+	struct dwc3 *dwc = container_of(w, struct dwc3, pending_work);
+
+	pm_runtime_get_sync(dwc->dev);
+	if (xchg(&dwc->pending_events, false))
+		enable_irq(dwc->irq_gadget);
+	pm_runtime_put(dwc->dev);
+}
+
 static irqreturn_t dwc3_thread_interrupt(int irq, void *_evt)
 {
 	struct dwc3_event_buffer *evt = _evt;
@@ -4192,15 +4211,17 @@ static irqreturn_t dwc3_check_event_buf(struct dwc3_event_buffer *evt)
 	if (dwc->err_evt_seen)
 		return IRQ_HANDLED;
 
-	if (pm_runtime_suspended(dwc->dev)) {
-		dwc->pending_events = true;
+	if (pm_runtime_suspended(dwc->dev) && dwc->dwc_wq &&
+	    dwc->irq_gadget) {
 		/*
-		 * Trigger runtime resume. The get() function will be balanced
-		 * after processing the pending events in dwc3_process_pending
-		 * events().
+		 * Registers are clock-gated while suspended; do not touch
+		 * them here.  Mask the IRQ and let dwc3_pending_work()
+		 * resume the device and re-enable it.  No runtime-PM
+		 * reference is taken here: the work takes its own.
 		 */
-		pm_runtime_get(dwc->dev);
+		dwc->pending_events = true;
 		disable_irq_nosync(dwc->irq_gadget);
+		queue_work(dwc->dwc_wq, &dwc->pending_work);
 		return IRQ_HANDLED;
 	}
 

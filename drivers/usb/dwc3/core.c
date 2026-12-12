@@ -1545,6 +1545,7 @@ static int dwc3_probe(struct platform_device *pdev)
 	}
 
 	INIT_WORK(&dwc->bh_work, dwc3_bh_work);
+	INIT_WORK(&dwc->pending_work, dwc3_pending_work);
 	dwc->regs	= regs;
 	dwc->regs_size	= resource_size(&dwc_res);
 
@@ -1878,40 +1879,15 @@ static int dwc3_runtime_resume(struct device *dev)
 	int		ret;
 
 	/* Check if platform glue driver handling PM, if not then handle here */
-	if (!dwc3_notify_event(dwc, DWC3_CORE_PM_RESUME_EVENT, 0)) {
-		/*
-		 * Stable gadget IRQ path sets pending_events and takes a
-		 * runtime-PM reference while suspended; clear it here too,
-		 * otherwise the CAF glue early return leaks the reference
-		 * and leaves the gadget IRQ disabled.
-		 */
-		if (dwc->pending_events) {
-			pm_runtime_put(dwc->dev);
-			dwc->pending_events = false;
-			enable_irq(dwc->irq_gadget);
-		}
+	/* Pending gadget IRQs are resolved by dwc3_pending_work(). */
+	if (!dwc3_notify_event(dwc, DWC3_CORE_PM_RESUME_EVENT, 0))
 		return 0;
-	}
 
 	device_init_wakeup(dev, false);
 
 	ret = dwc3_resume_common(dwc, PMSG_AUTO_RESUME);
 	if (ret)
 		return ret;
-
-	switch (dwc->current_dr_role) {
-	case DWC3_GCTL_PRTCAP_DEVICE:
-		if (dwc->pending_events) {
-			pm_runtime_put(dwc->dev);
-			dwc->pending_events = false;
-			enable_irq(dwc->irq_gadget);
-		}
-		break;
-	case DWC3_GCTL_PRTCAP_HOST:
-	default:
-		/* do nothing */
-		break;
-	}
 
 	pm_runtime_mark_last_busy(dev);
 
