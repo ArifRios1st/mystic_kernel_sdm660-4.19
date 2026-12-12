@@ -1,4 +1,4 @@
-name: Build Kernel (Mystic 4.19.325)
+name: Build Kernel (Mystic-R4.1)
 
 # Manual only. No push / pull_request / schedule triggers.
 on:
@@ -11,8 +11,20 @@ on:
         default: wayne
         options:
           - wayne
+          - jasmine
           - whyred
           - lavender
+          - all
+      variant:
+        description: "Variant"
+        required: true
+        type: choice
+        default: ksun-susfs
+        options:
+          - vanilla
+          - ksun
+          - ksun-susfs
+          - all
       package_anykernel3:
         description: "Also package a flashable AnyKernel3 zip"
         required: true
@@ -23,16 +35,22 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-kernel-${{ inputs.device }}
+  group: build-kernel-${{ inputs.device }}-${{ inputs.variant }}
   cancel-in-progress: false
 
 jobs:
   build:
-    name: Build (${{ inputs.device }}, Mystic 4.19.325)
+    name: Build (${{ matrix.device }}, ${{ matrix.variant }}, Mystic-R4.1)
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        device: ${{ fromJSON(inputs.device == 'all' && '["wayne","jasmine","whyred","lavender"]' || format('["{0}"]', inputs.device)) }}
+        variant: ${{ fromJSON(inputs.variant == 'all' && '["vanilla","ksun","ksun-susfs"]' || format('["{0}"]', inputs.variant)) }}
     timeout-minutes: 120
     env:
-      DEVICE: ${{ inputs.device }}
+      DEVICE: ${{ matrix.device }}
+      VARIANT: ${{ matrix.variant }}
       ARCH: arm64
       SUBARCH: arm64
       CLANG_VERSION: r416183b
@@ -40,7 +58,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          fetch-depth: 0
+          submodules: recursive
 
       - name: Install build dependencies
         run: |
@@ -62,13 +81,15 @@ jobs:
         run: |
           export PATH="$HOME/toolchains/clang-${CLANG_VERSION}/bin:$PATH"
           case "${DEVICE}" in
-            wayne) DEFCONFIG="wayne_defconfig" ;;
+            wayne|jasmine) DEFCONFIG="wayne_defconfig" ;;
             whyred) DEFCONFIG="vendor/mystic-whyred_defconfig" ;;
             lavender) DEFCONFIG="vendor/mystic-lavender_defconfig" ;;
           esac
           test -f "arch/arm64/configs/${DEFCONFIG}"
           echo "Defconfig: ${DEFCONFIG}"
           make O=out "${DEFCONFIG}"
+          scripts/kconfig/merge_config.sh -m -O out out/.config "arch/arm64/configs/fragments/${VARIANT}.cfg"
+          make O=out olddefconfig </dev/null
           make -j"$(nproc)" O=out \
             CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm \
             OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip \
@@ -83,7 +104,7 @@ jobs:
         run: |
           mkdir -p artifact
           cp out/arch/arm64/boot/Image.gz-dtb artifact/
-          cp out/.config "artifact/${DEVICE}.config"
+          cp out/.config "artifact/${DEVICE}-${VARIANT}.config"
           (cd artifact && sha256sum Image.gz-dtb > Image.gz-dtb.sha256)
 
       - name: Package AnyKernel3 zip
@@ -100,7 +121,7 @@ jobs:
           ## AnyKernel setup
           # begin properties
           properties() { '
-          kernel.string=Mystic sdm660 (${DEVICE}) 4.19.325
+          kernel.string=Mystic-R4.1 ${VARIANT} (${DEVICE}) 4.19.325
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -124,13 +145,13 @@ jobs:
           write_boot;
           ## end install
           EOF
-          zip -r9 "../artifact/Mystic-${DEVICE}-4.19.325-AnyKernel3.zip" . -x '*.git*'
-          ls -lh "../artifact/Mystic-${DEVICE}-4.19.325-AnyKernel3.zip"
+          zip -r9 "../artifact/Mystic-R4.1-${VARIANT}-${DEVICE}-AnyKernel3.zip" . -x '*.git*'
+          ls -lh "../artifact/Mystic-R4.1-${VARIANT}-${DEVICE}-AnyKernel3.zip"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Mystic-${{ inputs.device }}-4.19.325-${{ github.run_number }}
+          name: Mystic-R4.1-${{ matrix.variant }}-${{ matrix.device }}-${{ github.run_number }}
           path: artifact/
           if-no-files-found: error
           retention-days: 30

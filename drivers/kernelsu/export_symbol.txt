@@ -1,1 +1,2 @@
-../../KernelSU/kernel/export_symbol.txt
+register_kprobe
+unregister_kprobe
